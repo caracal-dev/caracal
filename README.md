@@ -139,21 +139,29 @@ The GNOME ISO is produced by the same disk-build workflow (matrix `-gnome` suffi
 ### Niri Image
 
 Caracal publishes a minimal Niri desktop variant (`caracal-niri`, built on the
-generic Fedora bootc base). It skips the audio-workstation payload entirely.
-You get Niri with [Dank Material Shell](https://github.com/duxlabs-dev/dux-shell) and not much else:
+generic Fedora bootc base) that keeps the full Caracal music-production stack
+on top of Niri and [Dank Material Shell](https://github.com/duxlabs-dev/dux-shell):
 
 - **niri** as the session: the scrollable-tiling Wayland compositor, with Dank Material Shell (DMS; renamed to Dux Shell in v2.0) on top for the panel, launcher, notifications, lock screen, and settings
 - **greetd + dms-greeter** login screen that mirrors the DMS lock screen and picks up your theme and wallpaper
 - **Kanagawa Dragon theme preset**: DMS ships with a custom Kanagawa Dragon color scheme, the Caracal Gruvbox wallpaper, dark GTK defaults, Papirus icons, and a Ghostty terminal that follows the shell theme
+- **Audio-production stack**: Ardour 9, Qtractor, Carla, Hydrogen, QjackCtl, the JACK/PipeWire audio server, LSP/Calf/Guitarix/DISTRHO plugins, realtime/memlock tuning, and the Wine/Yabridge bridge for Windows VST plugins
+- **Caracal audio tooling**: `caracal-audio-controller`, the Caracal Software Installer catalog, and the `ujust` DAW/audio/plugin recipes
 - **DAW-friendly window rules**: windows of known DAWs (Ardour, REAPER, Renoise, Bitwig, Qtractor, Hydrogen, QjackCtl, Mixbus, Zrythm, Helio, Stargate) and Wine/Yabridge plugin windows open floating instead of tiling; Carla opens maximized. PipeWire realtime limits (rtprio 95, unlimited memlock) are preset for the `audio` group
 - **Caracal branding**: distributor logo, wallpapers, Plymouth boot splash, EFI boot icon
 - Same OGC/Bazzite kernel as the other Caracal images, plus flatpak + Flathub enabled system-wide
 
-There is no installer ISO for this variant. Install it from an existing bootc system instead:
+The Niri ISO is produced by the disk-build workflow (matrix `-niri` suffix).
+Because livesys-scripts has no niri session, the installer's live desktop boots
+the full KDE image while the installed system is Niri. You can also rebase onto
+it from an existing bootc system:
 
 ```bash
 bootc switch ghcr.io/caracal-dev/caracal-niri:latest
 ```
+
+On first login, run `ujust first-run` to join the `audio`/`realtime` groups and
+prepare the Wine/Yabridge plugin bridge.
 
 ---
 
@@ -257,7 +265,7 @@ Reboot to apply. On first login, run the guided setup:
 ujust first-run
 ```
 
-On the main image that recipe adds you to the `audio` and `realtime` groups, installs the shell extras, and sets up yabridge. On `caracal-stage`, it runs a smaller stage setup for the audio/realtime groups, Wine/Yabridge, and local plugin folders.
+On the main image that recipe adds you to the `audio` and `realtime` groups, installs the shell extras, and sets up yabridge. On `caracal-stage` and `caracal-niri`, it runs a smaller audio-focused setup for the audio/realtime groups, Wine/Yabridge, and local plugin folders.
 
 Or do the group step manually:
 

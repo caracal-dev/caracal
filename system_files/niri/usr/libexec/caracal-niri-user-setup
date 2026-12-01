@@ -10,6 +10,10 @@ fi
 
 cp -a -n /etc/skel/. "$HOME/" 2>/dev/null || true
 
+# Music-production plugin folders so the bundled plugins and the Caracal
+# Software Installer have user-local targets on first login.
+mkdir -p "$HOME/.vst3" "$HOME/.vst" "$HOME/.lv2" "$HOME/.clap"
+
 if command -v flatpak >/dev/null; then
     flatpak override --user --filesystem=xdg-config/gtk-3.0:ro
     flatpak override --user --filesystem=xdg-config/gtk-4.0:ro

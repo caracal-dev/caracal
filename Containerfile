@@ -251,9 +251,10 @@ RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     /ctx/install-kernel
 
 ### Build
-## Standalone build script: the audio-workstation stack in build.sh is not
-## part of this image. Installs niri + DMS, applies Caracal branding and the
-## Kanagawa Dragon preset, and wires greetd/dms-greeter.
+## Standalone build script: installs niri + DMS plus the Caracal
+## audio-production stack (DAWs, plugins, Wine/Yabridge, realtime tuning),
+## applies Caracal branding and the Kanagawa Dragon preset, and wires
+## greetd/dms-greeter.
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \

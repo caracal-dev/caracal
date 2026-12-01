@@ -290,11 +290,24 @@ build-iso-gnome $target_image=("localhost/" + image_name + "-gnome") $tag=defaul
     just _rootful_load_image "${target_image}" "${tag}"
     LIVESYS_SESSION=gnome ./installer/build-iso.sh output/bootiso/install.iso "${target_image}:${tag}"
 
+# Build a Niri installer ISO. livesys-scripts has no niri session, so the live
+# desktop boots the full KDE image; the payload installed on disk is Niri.
+[group('Build Virtal Machine Image')]
+build-iso-niri $target_image=("localhost/" + image_name + "-niri") $live_image=("localhost/" + image_name) $tag=default_tag:
+    #!/usr/bin/env bash
+    set -eoux pipefail
+    just _rootful_load_image "${target_image}" "${tag}"
+    just _rootful_load_image "${live_image}" "${tag}"
+    ./installer/build-iso.sh output/bootiso/install.iso "${target_image}:${tag}" "${live_image}:${tag}"
+
 # Rebuild the image locally, then build the installer ISO from it
 rebuild-iso $target_image=image_name $tag=default_tag: (build target_image tag) && (build-iso target_image tag)
 
 # Rebuild the GNOME image locally, then build the GNOME installer ISO
 rebuild-iso-gnome $target_image=(image_name + "-gnome") $tag=default_tag: (build target_image tag) && (build-iso-gnome target_image tag)
+
+# Rebuild the Niri image locally, then build the Niri installer ISO
+rebuild-iso-niri $target_image=(image_name + "-niri") $tag=default_tag: (build-niri target_image tag) && (build-iso-niri target_image tag)
 
 # Run a virtual machine with the specified image type and configuration
 _run-vm $target_image $tag $type:

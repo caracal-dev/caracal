@@ -25,10 +25,12 @@ on:
       - './build_files/build.sh'
       - './build_files/build-gnome-de.sh'
       - './build_files/build-stage.sh'
+      - './build_files/build-niri.sh'
       - './system_files/shared/**'
       - './system_files/gnome/**'
       - './system_files/kinoite/**'
       - './system_files/stage/**'
+      - './system_files/niri/**'
 
 env:
   IMAGE_NAME: ${{ github.event.repository.name }} # output of build.yml, keep in sync
@@ -54,10 +56,13 @@ jobs:
           - "-gnome"
           - "-stage"
           - "-stage-arm"
+          - "-niri"
           - "-nvidia"
         exclude:
           - platform: arm64
             image-suffix: "-nvidia"
+          - platform: arm64
+            image-suffix: "-niri"
           - platform: amd64
             image-suffix: "-stage-arm"
     permissions:
@@ -77,8 +82,9 @@ jobs:
           #   LIVESYS_SESSION -- live desktop session (kde for Kinoite-based
           #     flavors, gnome for the Silverblue-based GNOME ones)
           #   LIVE_ENV_IMAGE -- image the live desktop boots; the stage
-          #     flavors are minimal Wayfire rigs, so their live environment
-          #     uses the full KDE image (payload stays the stage image)
+          #     flavors are minimal Wayfire rigs and the niri flavor has no
+          #     livesys-scripts session, so both use the full KDE image as
+          #     their live environment (payload stays the stage/niri image)
           if [ "${IMAGE_SUFFIX}" = "-gnome" ]; then
             echo "LIVESYS_SESSION=gnome" >> ${GITHUB_ENV}
             echo "LIVE_ENV_IMAGE=${IMAGE_REGISTRY_LOWER}/${IMAGE_NAME_LOWER}${IMAGE_SUFFIX}:${DEFAULT_TAG}" >> ${GITHUB_ENV}
