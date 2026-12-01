@@ -4,8 +4,10 @@
 # Minimal Wayland desktop on the generic fedora-bootc base (no KDE/GNOME
 # payload): niri compositor + Dank Material Shell (DMS) as the session shell,
 # greetd + dms-greeter as the login screen. Caracal branding and the Kanagawa
-# Dragon theme are preset out of the box. The audio-workstation stack built by
-# build.sh (Wine, DAWs, plugins) is intentionally NOT part of this image.
+# Dragon theme are preset out of the box. The Caracal audio-production stack
+# (realtime tuning, JACK/PipeWire, DAWs, plugins, Wine/Yabridge) is installed
+# here too: the music workflow is the core of Caracal OS and no image ships
+# without it.
 #
 # Pattern follows Zena's bootc build (references/Zena), adapted to Caracal:
 # no CachyOS kernel (OGC kernel is swapped in install-kernel before this
@@ -15,12 +17,22 @@ set -ouex pipefail
 
 DESKTOP="niri"
 
+# The rpm database can come through the container layer commit in a
+# transiently unreadable state (seen on Fedora 45: "database disk image is
+# malformed" on the first dnf run). Verify and rebuild if needed.
+if ! rpm -q rpm &>/dev/null; then
+  echo "WARNING: rpm database unreadable after layer commit; rebuilding"
+  rpmdb --rebuilddb
+  rpm -q rpm
+fi
+
 # Tooling the generic fedora-bootc base lacks: rsync (system_files overlay
 # below) and dnf5-plugins (COPR enablement).
 dnf5 -y install rsync dnf5-plugins
 
-# System files (configs, skel, units, theme). Standalone overlay -- the shared
-# audio-workstation system_files are not part of this image.
+# System files (configs, skel, units, theme). The audio-production pieces of
+# the shared overlay are installed separately below; the KDE/GNOME user-setup,
+# Bazaar, Homebrew, Waydroid and virtualization files stay out.
 rsync -rvKlO /ctx/system_files/${DESKTOP}/ /
 
 echo "caracal" >/etc/hostname
@@ -32,10 +44,33 @@ SCRIPTS_DIR="/ctx/scripts"
 # default of 2 is not enough.
 printf '%s\n' 'max_parallel_downloads=10' 'retries=20' >>/etc/dnf/dnf.conf
 
+# set_copr_priority: pin a COPR's packages ahead of/behind other repos.
+set_copr_priority() {
+  local owner="$1"
+  local project="$2"
+  local priority="$3"
+  local repo_file="/etc/yum.repos.d/_copr:copr.fedorainfracloud.org:${owner}:${project}.repo"
+
+  [[ -f "${repo_file}" ]] || return 0
+
+  if grep -q '^priority=' "${repo_file}"; then
+    sed -i "s/^priority=.*/priority=${priority}/" "${repo_file}"
+  else
+    printf 'priority=%s\n' "${priority}" >>"${repo_file}"
+  fi
+}
+
 coprs=(
+  # Niri + DMS session
   yalter/niri
   avengemedia/dms
   avengemedia/danklinux
+  # Audio-production stack (same COPRs as build.sh / build-stage.sh)
+  ycollet/audinux
+  teervo/DISTRHO
+  ublue-os/packages
+  ublue-os/staging
+  tumillanino/caracal-packages
 )
 
 for copr in "${coprs[@]}"; do
@@ -43,10 +78,23 @@ for copr in "${coprs[@]}"; do
   dnf5 -y copr enable "${copr}"
 done
 
+# Patrickl's wine-staging-dev provides the new-WoW64 Wine stack used by
+# yabridge for Windows VSTs. wine-tkg-dev is a best-effort fallback.
+if dnf5 -y copr enable patrickl/wine-staging-dev; then
+  set_copr_priority patrickl wine-staging-dev 80
+else
+  echo "WARNING: failed to enable patrickl/wine-staging-dev; falling back to patrickl/wine-tkg-dev." >&2
+fi
+if dnf5 -y copr enable patrickl/wine-tkg-dev; then
+  set_copr_priority patrickl wine-tkg-dev 90
+else
+  echo "WARNING: failed to enable patrickl/wine-tkg-dev; wine packages come from patrickl/wine-staging-dev." >&2
+fi
+
 # niri from yalter's COPR wins over anything Fedora ships; the DMS
 # quickshell stack (quickshell, matugen, dsearch, greeter deps) comes next.
-echo "priority=1" | tee -a /etc/yum.repos.d/_copr:copr.fedorainfracloud.org:yalter:niri.repo
-echo "priority=2" | tee -a /etc/yum.repos.d/_copr:copr.fedorainfracloud.org:avengemedia:danklinux.repo
+set_copr_priority yalter niri 1
+set_copr_priority avengemedia danklinux 2
 
 # The COPR download endpoint intermittently resets TLS on some networks; dnf's
 # retry loop can exhaust on the 1 kB repo key fetch while big package downloads
@@ -60,6 +108,40 @@ for repo_file in /etc/yum.repos.d/_copr*.repo; do
   curl --retry 20 --retry-all-errors --retry-delay 2 -fsSL "${key_url}" -o "${key_path}"
   sed -i "s|^gpgkey=.*|gpgkey=file://${key_path}|" "${repo_file}"
 done
+
+# Terra + RPM Fusion: media codecs (full ffmpeg, freeworld plugins) and the
+# remaining audio packages. The generic bootc base does not ship the RPM
+# Fusion signing keys, so install distribution-gpg-keys first.
+dnf5 -y install distribution-gpg-keys
+
+# SC2016: single-quote intentional — $releasever is a dnf URL template, expanded by dnf, not by bash
+# shellcheck disable=SC2016
+install_terra_release() {
+  if ! dnf -y install --best --nogpgcheck \
+      --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' \
+      terra-release; then
+    echo "WARNING: terra-release install failed; rebuilding rpm database and retrying"
+    rpmdb --rebuilddb
+    dnf -y install --best --nogpgcheck \
+      --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' \
+      terra-release
+  fi
+}
+install_terra_release
+
+RELEASEVER="$(rpm -E %fedora)"
+curl -fL --retry 3 --retry-delay 2 -o /tmp/rpmfusion-nonfree-release.rpm \
+  "https://download1.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${RELEASEVER}.noarch.rpm"
+curl -fL --retry 3 --retry-delay 2 -o /tmp/rpmfusion-free-release.rpm \
+  "https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-${RELEASEVER}.noarch.rpm"
+# RPM 6 (Fedora 45+) no longer keeps imported keys as rpmdb gpg-pubkey
+# entries, so a fresh base trusts nothing beyond its own keyring. Import the
+# rpmfusion signing keys so the release RPMs verify.
+rpmkeys --import \
+  "/usr/share/distribution-gpg-keys/rpmfusion/RPM-GPG-KEY-rpmfusion-free-fedora-${RELEASEVER}" \
+  "/usr/share/distribution-gpg-keys/rpmfusion/RPM-GPG-KEY-rpmfusion-nonfree-fedora-${RELEASEVER}"
+rpm -Uvh /tmp/rpmfusion-nonfree-release.rpm /tmp/rpmfusion-free-release.rpm
+rm -f /tmp/rpmfusion-nonfree-release.rpm /tmp/rpmfusion-free-release.rpm
 
 # ── Base desktop packages ────────────────────────────────────────────────────
 packages=(
@@ -138,6 +220,305 @@ dnf5 -y install "${packages[@]}"
 # (xdg-terminal-exec resolves com.mitchellh.ghostty.desktop).
 dnf5 -y remove alacritty
 
+# ── Shared audio-production payload ─────────────────────────────────────────
+# The shared overlay carries the Caracal audio stack. Niri is a minimal image,
+# so only the audio-production pieces are overlaid -- KDE/GNOME user setup,
+# Bazaar, Homebrew, Waydroid and virtualization stay out.
+audio_shared_files=(
+  usr/share/pipewire/pipewire.conf.d/99-caracal-pro-audio.conf
+  usr/share/wireplumber/wireplumber.conf.d/80-alsa-baseline.conf
+  usr/share/wireplumber/wireplumber.conf.d/99-flatpak-volume-normalization.conf
+  usr/share/wireplumber/wireplumber.conf.d/bluez.conf
+  usr/lib/udev/rules.d/60-schedulers.rules
+  usr/lib/udev/rules.d/90-audio-hardware.rules
+  usr/lib/modprobe.d/90-caracal-midi-controller-quirks.conf
+  usr/libexec/caracal-setup-audio-profiles
+  usr/libexec/caracal-wine-execmod
+  usr/libexec/caracal-cpu-performance
+  usr/lib/systemd/system/caracal-wine-execmod.service
+  usr/lib/systemd/system/caracal-cpu-performance.service
+  usr/share/caracal/version-pins
+  usr/share/ublue-os/just/10-caracal-helper.just
+  usr/share/ublue-os/just/80-caracal-daw.just
+  usr/share/ublue-os/just/83-caracal-audio.just
+  usr/share/ublue-os/just/85-caracal-plugins.just
+)
+for shared_file in "${audio_shared_files[@]}"; do
+  mode=0644
+  case "${shared_file}" in
+  usr/libexec/*) mode=0755 ;;
+  esac
+  install -Dm"${mode}" "/ctx/system_files/shared/${shared_file}" "/${shared_file}"
+done
+
+# ── Audio-production stack ──────────────────────────────────────────────────
+# Caracal's core is the audio workstation. Package sets mirror build.sh (the
+# main image) so Niri ships the same music workflow; only the shell differs.
+wine_bridge_packages=(
+  yabridge
+  wine
+  wine-mono
+  wine-dxvk
+  winetricks
+  ntsync-autoload
+  pipewire-wineasio
+)
+
+copr_audio_workflow_packages=(
+  vst-DISTRHO-drumsynth.x86_64
+  vst-DISTRHO-eqinox.x86_64
+  vst-DISTRHO-vitalium.x86_64
+  Carla-mao
+)
+
+optional_audio_workflow_packages=(
+  libcurl-gnutls
+)
+
+audio_tooling_packages=(
+  ublue-os-just
+  zenity
+  realtime-setup
+  caracal-audio-controller
+  caracal-software-installer
+)
+
+hardware_audio_packages=(
+  alsa-tools-firmware
+  midisport-firmware
+)
+
+hardware_diagnostic_packages=(
+  usbutils
+  pciutils
+  i2c-tools
+  ddcutil
+  evtest
+)
+
+audio_device_packages=(
+  alsa-utils
+  alsa-plugins-jack
+  a2jmidid
+  ffado
+  libusb1
+  hidapi
+  v4l-utils
+)
+
+audio_server_packages=(
+  pipewire-jack-audio-connection-kit
+  jack-audio-connection-kit-dbus
+  qjackctl
+  pavucontrol
+  pulseaudio-utils
+  pipewire-alsa
+  pipewire-utils
+  helvum
+  rtkit
+  tuned-profiles-realtime
+  wireplumber
+  easyeffects
+)
+
+media_codec_packages=(
+  lame
+  flac
+  libavcodec-freeworld
+  gstreamer1-plugins-bad-freeworld
+  gstreamer1-plugins-good
+  gstreamer1-plugins-ugly
+  gstreamer1-libav
+)
+
+audio_application_packages=(
+  ardour9
+  qtractor
+  hydrogen
+)
+
+fedora_audio_plugin_packages=(
+  lsp-plugins-clap
+  lsp-plugins-lv2
+  calf
+  guitarix
+)
+
+daw_runtime_packages=(
+  kernel-tools
+  libX11
+  libXext
+  libXcursor
+  libXrandr
+  libXinerama
+  libXv
+  dpkg
+  libbsd
+)
+
+if ! dnf5 -y install \
+  "${wine_bridge_packages[@]}" \
+  "${copr_audio_workflow_packages[@]}" \
+  "${audio_tooling_packages[@]}" \
+  "${hardware_audio_packages[@]}" \
+  "${hardware_diagnostic_packages[@]}" \
+  "${audio_device_packages[@]}" \
+  "${audio_server_packages[@]}" \
+  "${media_codec_packages[@]}" \
+  "${audio_application_packages[@]}" \
+  "${fedora_audio_plugin_packages[@]}" \
+  "${daw_runtime_packages[@]}"; then
+
+  echo "WARNING: Primary audio stack installation failed. Retrying with the Patrickl Wine COPRs still enabled..."
+
+  dnf5 -y install \
+    "${wine_bridge_packages[@]}" \
+    "${copr_audio_workflow_packages[@]}" \
+    "${audio_tooling_packages[@]}" \
+    "${hardware_audio_packages[@]}" \
+    "${hardware_diagnostic_packages[@]}" \
+    "${audio_device_packages[@]}" \
+    "${audio_server_packages[@]}" \
+    "${media_codec_packages[@]}" \
+    "${audio_application_packages[@]}" \
+    "${fedora_audio_plugin_packages[@]}" \
+    "${daw_runtime_packages[@]}"
+fi
+
+for optional_package in "${optional_audio_workflow_packages[@]}"; do
+  dnf5 -y install "${optional_package}" || {
+    echo "WARNING: optional package '${optional_package}' is unavailable; continuing." >&2
+  }
+done
+
+# Full ffmpeg from RPM Fusion instead of the free build, when the base ships it.
+if rpm -q ffmpeg-free &>/dev/null; then
+  dnf -y swap 'ffmpeg-free' 'ffmpeg' --allowerasing
+fi
+
+install_wine_stack() {
+  dnf5 -y install --allowerasing "${wine_bridge_packages[@]}"
+  dnf5 -y mark user \
+    wine \
+    wine-mono \
+    wine-dxvk \
+    winetricks \
+    yabridge \
+    ntsync-autoload \
+    pipewire-wineasio ||
+    true
+}
+
+validate_wine_stack() {
+  echo "Checking for mandatory Wine and Yabridge binaries..."
+  rpm -q \
+    yabridge.x86_64 \
+    winetricks || {
+    echo "CRITICAL ERROR: required Wine RPMs are missing!" >&2
+    dnf5 list installed "wine*" "yabridge*" "winetricks*" || true
+    exit 1
+  }
+
+  local wine_found=0
+  local wine_bin=""
+  local bin
+  for bin in /usr/bin/wine /usr/bin/wine64 /usr/sbin/wine /usr/sbin/wine64 /opt/wine-tkg/bin/wine /opt/wine-tkg/bin/wine64; do
+    if [[ -x "$bin" ]]; then
+      wine_found=1
+      wine_bin="$bin"
+      echo "Found Wine at $bin"
+      break
+    fi
+  done
+
+  if [[ $wine_found -eq 0 ]]; then
+    echo "CRITICAL ERROR: Wine loader not found in expected locations!" >&2
+    dnf5 list installed "wine*" || true
+    ls -l /usr/bin/wine* /usr/sbin/wine* /opt/wine-tkg/bin/wine* 2>/dev/null || true
+    exit 1
+  fi
+
+  local wineboot_found=0
+  local wineboot_bin=""
+  for bin in /usr/bin/wineboot /usr/sbin/wineboot /opt/wine-tkg/bin/wineboot; do
+    if [[ -x "$bin" ]]; then
+      wineboot_found=1
+      wineboot_bin="$bin"
+      echo "Found wineboot at $bin"
+      break
+    fi
+  done
+
+  if [[ $wineboot_found -eq 0 ]]; then
+    echo "CRITICAL ERROR: wineboot not found!" >&2
+    dnf5 list installed "wine*" || true
+    ls -l /usr/bin/wine* /usr/sbin/wine* /opt/wine-tkg/bin/wine* 2>/dev/null || true
+    exit 1
+  fi
+
+  if ! command -v yabridgectl &>/dev/null; then
+    echo "CRITICAL ERROR: yabridgectl not found!" >&2
+    exit 1
+  fi
+
+  source /usr/share/caracal/version-pins
+  local wine_version=""
+  wine_version="$("${wine_bin}" --version 2>/dev/null || true)"
+  echo "Wine version: ${wine_version:-unknown}"
+  if [[ "${wine_version}" != wine-${WINE_VERSION}* ]]; then
+    echo "CRITICAL ERROR: expected Patrickl's wine-staging-dev Wine ${WINE_VERSION} stack, got '${wine_version:-unknown}'." >&2
+    dnf5 list installed "wine*" "yabridge*" "winetricks*" || true
+    exit 1
+  fi
+
+  echo "Checking for 32-bit Windows support through Wine WoW64..."
+  local wow64_prefix
+  wow64_prefix="$(mktemp -d /tmp/caracal-wow64-check.XXXXXX)"
+  if ! WINEPREFIX="${wow64_prefix}" WINEDEBUG=-all "${wineboot_bin}" -u; then
+    WINEPREFIX="${wow64_prefix}" wineserver -w 2>/dev/null || true
+    rm -rf "${wow64_prefix}"
+    echo "CRITICAL ERROR: Wine cannot initialize a temporary WoW64 prefix." >&2
+    dnf5 list installed "wine*" || true
+    exit 1
+  fi
+  local wine_i386_cmd=""
+  for bin in \
+    /usr/lib64/wine-wow64/wine/i386-windows/cmd.exe \
+    /usr/lib/wine/i386-windows/cmd.exe \
+    /usr/lib64/wine/i386-windows/cmd.exe; do
+    if [[ -f "$bin" ]]; then
+      wine_i386_cmd="$bin"
+      break
+    fi
+  done
+  local pe32_output=""
+  if [[ -n "${wine_i386_cmd}" ]]; then
+    pe32_output="$(WINEPREFIX="${wow64_prefix}" WINEDEBUG=-all "${wine_bin}" "${wine_i386_cmd}" /c ver 2>/dev/null || true)"
+  fi
+  if [[ -z "${wine_i386_cmd}" ]] || ! grep -qi 'Microsoft Windows' <<<"${pe32_output}"; then
+    WINEPREFIX="${wow64_prefix}" wineserver -w 2>/dev/null || true
+    rm -rf "${wow64_prefix}"
+    echo "WARNING: Wine could not run a PE32 program through WoW64 at build time." >&2
+    echo "On the deployed composefs root this is handled by caracal-wine-execmod.service;" >&2
+    echo "the build-time overlay can legitimately fail this check, so it is non-fatal." >&2
+    dnf5 list installed "wine*" || true
+    return 0
+  fi
+  WINEPREFIX="${wow64_prefix}" wineserver -w 2>/dev/null || true
+  rm -rf "${wow64_prefix}"
+
+  echo "Wine and Yabridge validation successful."
+}
+
+# Post-install check for Wine (handles the "0KiB" metapackage case)
+if ! command -v wine &>/dev/null && ! command -v wine64 &>/dev/null && ! [[ -x /opt/wine-tkg/bin/wine ]]; then
+  echo "CRITICAL: Wine binaries missing after installation. Reinstalling Patrickl Wine stack..."
+  install_wine_stack
+fi
+
+install_wine_stack
+validate_wine_stack
+
 # Fedora 44 keeps supplementary groups in the usr-merged /usr/lib/group: NSS
 # resolves them (so getent/groupadd refuse them as existing) but useradd
 # reads /etc/group directly. Materialize them so user creation with
@@ -171,11 +552,22 @@ DefaultLimitMEMLOCK=infinity
 DefaultLimitRTPRIO=95
 EOF
 
+# CPU governor: low-latency performance mode, applied by cpupower.service and
+# caracal-cpu-performance.service at boot.
+mkdir -p /etc/sysconfig
+echo 'START_OPTS="--governor performance"' >/etc/sysconfig/cpupower
+
+# Ensure the realtime group exists for the limits above.
+getent group realtime >/dev/null || groupadd -r realtime
+
 # The overlay rsync drops exec bits: restore them for the helper scripts.
 chmod +x \
   /usr/libexec/dms-greeter-sync.sh \
   /usr/libexec/dms-greeter-sync-trigger.sh \
-  /usr/libexec/caracal-niri-user-setup
+  /usr/libexec/caracal-niri-user-setup \
+  /usr/libexec/caracal-setup-audio-profiles \
+  /usr/libexec/caracal-cpu-performance \
+  /usr/libexec/caracal-wine-execmod
 
 # Compile the dconf system database (icon theme, dark color scheme).
 dconf update
@@ -228,6 +620,13 @@ system_services=(
   thermald.service
   chronyd.service
   firewalld.service
+  # Audio production: realtime limits, CPU governor, and the composefs Wine
+  # execmod workaround required by yabridge.
+  realtime-setup.service
+  realtime-entsk.service
+  cpupower.service
+  caracal-cpu-performance.service
+  caracal-wine-execmod.service
 )
 
 user_services=(
