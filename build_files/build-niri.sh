@@ -519,6 +519,15 @@ fi
 install_wine_stack
 validate_wine_stack
 
+# The audio package set brings in pcsc-lite-libs; dracut's 73pcsc module then
+# fails initramfs generation because the pcscd daemon it requires is not
+# installed. This image has no smart-card boot requirement, so omit the module
+# from the initramfs.
+mkdir -p /usr/lib/dracut/dracut.conf.d
+cat >/usr/lib/dracut/dracut.conf.d/60-caracal-niri.conf <<'EOF'
+omit_dracutmodules+=" pcsc "
+EOF
+
 # Fedora 44 keeps supplementary groups in the usr-merged /usr/lib/group: NSS
 # resolves them (so getent/groupadd refuse them as existing) but useradd
 # reads /etc/group directly. Materialize them so user creation with
