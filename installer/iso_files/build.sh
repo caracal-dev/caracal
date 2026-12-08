@@ -154,6 +154,18 @@ WantedBy=local-fs.target
 EOF
 systemctl enable var-tmp.mount
 
+# Anaconda mounts the install target at /mnt/sysroot and prepares /var with
+# `systemd-tmpfiles --create --boot --root=/mnt/sysroot`. The image tree ships
+# /mnt as a symlink to var/mnt (ostree layout), and systemd-tmpfiles then
+# fails to label the target ("could not be created", exit 73), aborting the
+# payload install at the first call (--prefix=/var/home). Make /mnt a real
+# directory in the live environment only; the installed payload keeps the
+# symlink. Same fix as Bazzite's ISO build.
+if [[ -L /mnt ]]; then
+  rm /mnt
+  mkdir /mnt
+fi
+
 # bootc-isos contract: ISO menu config consumed by build_iso.sh
 mkdir -p /usr/lib/bootc-image-builder
 cp "${SCRIPT_DIR}/iso.yaml" /usr/lib/bootc-image-builder/iso.yaml
