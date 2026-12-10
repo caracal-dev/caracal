@@ -35,6 +35,14 @@ dnf5 -y install rsync dnf5-plugins
 # Bazaar, Homebrew, Waydroid and virtualization files stay out.
 rsync -rvKlO /ctx/system_files/${DESKTOP}/ /
 
+# The niri image is built from fedora-bootc and only overlays selected shared
+# files, so install the tmpfiles rule that fixes the installer /var/spool
+# failure (see the file) explicitly. Every other flavor gets it from the
+# full shared overlay rsync in build.sh/build-stage.sh.
+install -Dm0644 \
+  /ctx/system_files/shared/usr/lib/tmpfiles.d/caracal-var-spool.conf \
+  /usr/lib/tmpfiles.d/caracal-var-spool.conf
+
 echo "caracal" >/etc/hostname
 
 SCRIPTS_DIR="/ctx/scripts"
