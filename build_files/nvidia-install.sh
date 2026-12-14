@@ -78,6 +78,16 @@ esac
 # shellcheck disable=SC1091
 source "${AKMODNV_PATH}"/kmods/nvidia-vars
 
+# The kmod RPM requires kernel-uname-r = ${KERNEL_VERSION}, so fail with a
+# clear message if the image's kernel does not match the akmods payload
+# instead of letting dnf report "nothing provides kernel-uname-r".
+installed_kernel="$(rpm -q --queryformat '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core || true)"
+if [[ "${installed_kernel}" != "${KERNEL_VERSION}" ]]; then
+  echo "Error: kernel mismatch: image has kernel-core ${installed_kernel}, but the NVIDIA akmods are built for ${KERNEL_VERSION}." >&2
+  echo "Pin KERNEL_VERSION in the Containerfile to a kernel build published in both akmods and akmods-nvidia-open." >&2
+  exit 1
+fi
+
 nvidia_pkgs=(
   libnvidia-fbc
   libva-nvidia-driver
