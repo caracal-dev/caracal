@@ -1,9 +1,22 @@
 # Universal Blue akmods OCI images provide pre-built kernel and kmod RPMs.
+#
+# The kernel and the NVIDIA kmods must come from the same akmods build: the
+# kmod RPM requires kernel-uname-r = <KERNEL_VERSION>, so the kernel installed
+# by install-kernel has to match the kmods in the nvidia stage exactly. The
+# floating `ogc-${FEDORA_VERSION}` tags in the two upstream repos are rebuilt
+# independently and can point at different kernel builds (seen: akmods at
+# 7.3.8-ogc1.1 while akmods-nvidia-open moved to 7.3.8-ogc2.1), which makes
+# dnf fail with "nothing provides kernel-uname-r". Pinning KERNEL_VERSION and
+# using the versioned tags guarantees the pair matches.
+#
+# Bump KERNEL_VERSION (and keep FEDORA_VERSION in sync) to a build published
+# under BOTH ghcr.io/ublue-os/akmods and ghcr.io/ublue-os/akmods-nvidia-open.
 ARG FEDORA_VERSION=45
 ARG ARCH=x86_64
 ARG KERNEL_FLAVOR=ogc
-ARG KERNEL_REF="ghcr.io/ublue-os/akmods:${KERNEL_FLAVOR}-${FEDORA_VERSION}"
-ARG NVIDIA_REF="ghcr.io/ublue-os/akmods-nvidia-open:${KERNEL_FLAVOR}-${FEDORA_VERSION}"
+ARG KERNEL_VERSION=7.3.8-ogc1.1.fc45.x86_64
+ARG KERNEL_REF="ghcr.io/ublue-os/akmods:${KERNEL_FLAVOR}-${FEDORA_VERSION}-${KERNEL_VERSION}"
+ARG NVIDIA_REF="ghcr.io/ublue-os/akmods-nvidia-open:${KERNEL_FLAVOR}-${FEDORA_VERSION}-${KERNEL_VERSION}"
 FROM ${KERNEL_REF} AS akmods
 FROM ${NVIDIA_REF} AS akmods-nvidia
 
