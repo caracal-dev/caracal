@@ -200,7 +200,14 @@ packages=(
   wireplumber
   alsa-sof-firmware
   alsa-firmware
+  # Fedora split linux-firmware into subpackages: the metapackage alone ships
+  # no ucode, so WiFi/BT silently break (seen on IdeaPad 14IAU7: AX201 needs
+  # iwlwifi-mvm, iwlbluetooth for intel/ibt-*; dvm/mld cover other Intel NICs).
   linux-firmware
+  iwlwifi-mvm-firmware
+  iwlwifi-dvm-firmware
+  iwlwifi-mld-firmware
+  iwlbluetooth-firmware
   cups
   cups-pk-helper
   fwupd
@@ -618,10 +625,17 @@ grep -q '/var/lib/greeter' "${local_fc}" || cat >>"${local_fc}" <<'EOF'
 EOF
 cat >/etc/tmpfiles.d/caracal-niri-greeter.conf <<'EOF'
 # Relabel the DMS greeter state for xdm_t (see build-niri.sh SELinux note).
-# Modes mirror /usr/lib/tmpfiles.d/dms-greeter.conf; this file sorts before
-# it, so creation on first boot already lands on xdm_var_lib_t.
+# Z alone is not enough on a bootc SWITCH: the target system's own
+# /etc/selinux/.../file_contexts.local wins the ostree /etc merge, so the
+# entries appended in the image are discarded, matchpathcon computes
+# var_t/var_lib_t and the relabel is a no-op. The explicit security.selinux
+# xattr (T = recursive, setting it is the same relabel the kernel enforces
+# for restorecon) fixes the label regardless of the fcontext database;
+# children created afterwards inherit the parent's type.
 Z /var/lib/greeter 0755 greeter greeter -
 Z /var/cache/dms-greeter 0750 greeter greeter -
+T /var/lib/greeter - - - - security.selinux=system_u:object_r:xdm_var_lib_t:s0
+T /var/cache/dms-greeter - - - - security.selinux=system_u:object_r:xdm_var_lib_t:s0
 EOF
 
 # ── Flathub ──────────────────────────────────────────────────────────────────
