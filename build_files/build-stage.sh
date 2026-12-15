@@ -484,7 +484,7 @@ chmod +x /usr/libexec/caracal-user-setup
 chmod +x /usr/libexec/caracal-cpu-performance
 chmod +x /usr/libexec/caracal-wine-execmod
 chmod +x /usr/libexec/caracal-stage-autologin
-chmod +x /usr/libexec/caracal-stage-firstboot
+chmod +x /usr/libexec/caracal-console-firstboot
 chmod +x /usr/libexec/caracal-stage-first-run
 
 chmod +x /usr/bin/caracal-stage

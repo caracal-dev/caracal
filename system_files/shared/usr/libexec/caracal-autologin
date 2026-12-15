@@ -1,157 +1,69 @@
 #!/usr/bin/bash
-# Configure autologin for the primary user (uid 1000) directly into the
-# desktop session. GNOME (gnome.desktop) uses GDM — Bazzite's approach:
-# /etc/gdm/custom.conf enables automatic login, and GDM is what provides the
-# lock screen for GNOME sessions (SDDM on desktop GNOME breaks screen
-# locking). KDE (plasma.desktop, kinoite) uses the SDDM config drop-in;
-# plasmalogin ignores SDDM config, so writing it stays harmless on builds
-# that run plasmalogin instead.
+# Clear legacy Caracal autologin/bootstrap state so first-boot account setup
+# stays owned by the desktop's own mechanism:
+#   * KDE/Kinoite: plasma-setup.service, the Plasma first-run wizard that runs
+#     before the display manager and creates the primary account.
+#   * GNOME/Silverblue: GNOME Initial Setup, which GDM launches when it finds
+#     no user accounts (gnome-initial-setup must stay installed; see
+#     build_files/build-gnome-de.sh). It creates the username, password,
+#     timezone, language, and keyboard layout on first boot.
 #
-# On fresh ISO installs (no existing human user), creates a bootstrap user
-# so the Caracal setup wizard can run. After the wizard creates the real
-# user, this script detects the real user and disables autologin so the user
-# logs in manually at the greeter.
+# Older Caracal GNOME images created a locked 'caracal' bootstrap account and
+# GDM-autologged it into the desktop so the Caracal setup wizard could run.
+# Because GDM skips GNOME Initial Setup whenever a user account already exists,
+# that left fresh installs with no credentials of the user's own — they landed
+# straight on a desktop while still having nothing to log in with at the
+# greeter. This service removes that account on upgraded systems (keeping its
+# home directory) and clears Caracal's autologin config.
 set -uo pipefail
 
 BOOTSTRAP_USER="caracal"
-
+BOOTSTRAP_COMMENT="Caracal OS bootstrap"
 GDM_CONF="/etc/gdm/custom.conf"
-SDDM_CONFIG_DIR="/etc/sddm.conf.d"
-SDDM_CONFIG_FILE="${SDDM_CONFIG_DIR}/zz-caracal-autologin.conf"
+SDDM_CONFIG_FILE="/etc/sddm.conf.d/zz-caracal-autologin.conf"
 
-# Detect desktop session type from installed session files.
-session=""
-if [[ -f /usr/share/wayland-sessions/gnome.desktop ]]; then
-  session="gnome.desktop"
-elif [[ -f /usr/share/wayland-sessions/plasma.desktop ]]; then
-  session="plasma.desktop"
-else
-  echo "caracal-autologin: no known session file found; skipping." >&2
-  rm -f "${GDM_CONF}" "${SDDM_CONFIG_FILE}"
-  exit 0
-fi
-
-# Find all real human users (uid >= 1000, excluding the bootstrap user).
-real_users=()
-while IFS=: read -r name _ uid _; do
-  if [[ "$uid" -ge 1000 && "$uid" -lt 65534 && "$name" != "$BOOTSTRAP_USER" ]]; then
-    real_users+=("$name")
-  fi
-done < /etc/passwd
-
-# Stop autologin once the wizard created a real user. Always remove the
-# other DM's config first so a DM switch (SDDM-era -> GDM) cannot leave a
-# stale autologin behind for the wrong display manager.
+# Always remove Caracal's autologin config first. GDM treats the commented
+# template (no automatic login) as disabled; the SDDM drop-in is deleted
+# outright. This also keeps a display-manager switch from leaving stale
+# autologin behind for the wrong DM.
 rm -f "${SDDM_CONFIG_FILE}"
-if [[ "$session" == "gnome.desktop" ]]; then
-  # GDM treats the commented template (no automatic login) as disabled.
+if [[ -f "${GDM_CONF}" ]]; then
   sed -i \
     -e 's/.*AutomaticLoginEnable=.*/#AutomaticLoginEnable=False/' \
     -e 's/.*AutomaticLogin=.*/#AutomaticLogin=/' \
     -e 's/.*DefaultSession=.*/#DefaultSession=/' \
-    "${GDM_CONF}" 2>/dev/null || true
-fi
-
-if [[ ${#real_users[@]} -gt 0 ]]; then
-  # Real user(s) exist — setup has completed. Disable autologin so the user
-  # signs in manually with their chosen credentials.
-  echo "caracal-autologin: real user '${real_users[0]}' exists; disabling autologin."
-  exit 0
-fi
-
-# KDE/Kinoite ships plasma-setup.service — the Plasma first-run wizard runs
-# before the display manager and owns first-boot account creation (Aurora
-# swaps in a patched plasma-setup; nobody bootstraps on KDE). Never
-# bootstrap there: the group materialization below makes useradd succeed,
-# which creates the bootstrap user plus an SDDM autologin that hijacks the
-# plasma-setup flow. The bootstrap path is only for images with no in-image
-# first-run mechanism (GNOME/Silverblue).
-if [[ -f /usr/lib/systemd/system/plasma-setup.service ]]; then
-  echo "caracal-autologin: plasma-setup.service present; skipping bootstrap autologin."
-  exit 0
-fi
-
-# No real user yet. Check for an existing bootstrap user.
-user="$(id -nu 1000 2>/dev/null || true)"
-if [[ -z "${user}" ]]; then
-  # No user at all — first boot from ISO. Create a bootstrap account so the
-  # display manager can autologin; the Caracal setup wizard will create the
-  # real user later.
-  echo "caracal-autologin: no human user found; creating bootstrap user '${BOOTSTRAP_USER}'."
-  user="${BOOTSTRAP_USER}"
-  if ! getent passwd "${user}" >/dev/null; then
-    # Materialize the supplementary groups into /etc/group. On Fedora 44+
-    # usr-merged systems these live in /usr/lib/group: NSS merges them (so
-    # getent finds them and groupadd refuses them as existing) but
-    # shadow-utils reads /etc/group directly — without this, useradd
-    # --groups fails, the bootstrap user is never created, and the display
-    # manager falls back to a greeter with no accounts.
-    for entry in 'audio:x:63:' 'video:x:39:' 'input:x:104:' 'render:x:105:'; do
-      grp="${entry%%:*}"
-      grep -q "^${grp}:" /etc/group || echo "$entry" >> /etc/group
-    done
-    for grp in wheel realtime; do
-      getent group "$grp" >/dev/null || groupadd --system "$grp" || true
-    done
-    useradd \
-      --uid 1000 \
-      --groups wheel,audio,realtime,video,render,input \
-      --create-home \
-      --shell /bin/bash \
-      --comment "Caracal OS bootstrap" \
-      "${user}"
-    # Lock the password so the account cannot be logged into via the greeter
-    # (autologin bypasses the greeter).
-    passwd --lock "${user}" 2>/dev/null || true
-  fi
-fi
-
-# Only write autologin config for an account that actually exists — writing
-# it for a missing user makes the display manager fall back to a greeter
-# with no usable accounts (the GNOME ISO symptom).
-if ! getent passwd "${user}" >/dev/null; then
-  echo "caracal-autologin: bootstrap user '${user}' does not exist; not enabling autologin." >&2
-  exit 1
-fi
-
-if [[ "$session" == "gnome.desktop" ]]; then
-  # GDM autologin (Bazzite's gnome-autologin approach). The template ships in
-  # system_files/gnome/etc/gdm/; regenerate it if anything removed it so the
-  # sed below always has known keys to rewrite.
-  if [[ ! -f "${GDM_CONF}" ]]; then
-    mkdir -p /etc/gdm
-    cat > "${GDM_CONF}" <<'EOF'
-# GDM configuration storage
-
-[daemon]
-#AutomaticLoginEnable=True
-#AutomaticLogin=
-#WaylandEnable=False
-#DefaultSession=
-
-[security]
-
-[xdmcp]
-
-[chooser]
-
-[debug]
-#Enable=true
-EOF
-  fi
-  sed -i \
-    -e 's/.*AutomaticLoginEnable=.*/AutomaticLoginEnable=true/' \
-    -e "s/.*AutomaticLogin=.*/AutomaticLogin=${user}/" \
-    -e 's/.*DefaultSession=.*/DefaultSession=gnome.desktop/' \
     "${GDM_CONF}"
-else
-  mkdir -p "${SDDM_CONFIG_DIR}"
-  cat > "${SDDM_CONFIG_FILE}" <<EOF
-# Generated by caracal-autologin.service. Edits are overwritten on boot.
-[Autologin]
-User=${user}
-Session=${session}
-EOF
 fi
 
-echo "caracal-autologin: autologin configured for '${user}' with '${session}'."
+# Remove the locked bootstrap account created by older images. Match the exact
+# signature (uid 1000, our comment, locked password) so a real account that
+# happens to be named 'caracal' is never touched. The home directory is kept:
+# it may contain first-login data from the bootstrap session.
+remove_legacy_bootstrap_user() {
+  local entry uid comment shadow
+  entry="$(getent passwd "${BOOTSTRAP_USER}" 2>/dev/null)" || return 0
+  uid="$(cut -d: -f3 <<<"${entry}")"
+  comment="$(cut -d: -f5 <<<"${entry}")"
+  shadow="$(getent shadow "${BOOTSTRAP_USER}" 2>/dev/null | cut -d: -f2)"
+  if [[ "${uid}" != 1000 || "${comment}" != "${BOOTSTRAP_COMMENT}" || "${shadow}" != '!'* ]]; then
+    echo "caracal-autologin: '${BOOTSTRAP_USER}' is not the Caracal bootstrap account; leaving it."
+    return 0
+  fi
+  if userdel "${BOOTSTRAP_USER}"; then
+    # Drop AccountsService's cached copy too: GDM decides whether to run GNOME
+    # Initial Setup from ListCachedUsers, which reads these cache files. If the
+    # daemon is already running, restart it so a stale in-memory user list
+    # cannot keep GDM away from the setup wizard on this boot.
+    rm -f "/var/lib/AccountsService/users/${BOOTSTRAP_USER}" \
+      "/var/lib/AccountsService/icons/${BOOTSTRAP_USER}"
+    systemctl try-restart accounts-daemon.service 2>/dev/null || true
+    echo "caracal-autologin: removed legacy bootstrap account '${BOOTSTRAP_USER}'."
+  else
+    echo "caracal-autologin: failed to remove legacy bootstrap account '${BOOTSTRAP_USER}'." >&2
+  fi
+}
+remove_legacy_bootstrap_user
+
+# Nothing else to configure: with no human account the display manager's
+# first-boot wizard creates one; with an existing account the normal greeter
+# handles login.

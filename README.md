@@ -131,8 +131,8 @@ Caracal publishes a GNOME desktop variant (`caracal-gnome`, built on Fedora Silv
 - Default wallpaper: **Caracal Silloutte** (`caracal-silloutte.png`)
 - AppIndicator tray support so the Caracal audio controller runs on GNOME
 - App Grid Wizard preinstalled: turn on its Quick Settings toggle to organize the app grid into category folders (opt-in on first login)
-- Stock Fedora GNOME apps that Caracal replaces (gnome-software, gnome-tour, gnome-initial-setup, and friends) are removed
-- GDM login/lock screen shows the Caracal silloutte wallpaper with the Caracal logo. On ISO installs the Anaconda second-stage wizard (`initial-setup`) runs on first boot to create the username/password (same flow as the KDE image); for installs where no account exists, GDM autologins a locked bootstrap user into the Caracal setup wizard instead (Bazzite-style autologin via `/etc/gdm/custom.conf`)
+- Stock Fedora GNOME apps that Caracal replaces (gnome-software, gnome-tour, and friends) are removed; `gnome-initial-setup` is kept because it is the first-boot account wizard
+- GDM login/lock screen shows the Caracal silloutte wallpaper with the Caracal logo. On ISO installs GDM runs GNOME Initial Setup on first boot when no account exists, which creates the username/password, timezone, language, and keyboard layout; the Caracal setup wizard then runs on the new user's first login
 
 The GNOME ISO is produced by the same disk-build workflow (matrix `-gnome` suffix) and is included in the S3/R2 artifact upload when `upload-to-s3` is enabled on `workflow_dispatch`.
 
@@ -143,6 +143,7 @@ generic Fedora bootc base) that keeps the full Caracal music-production stack
 on top of Niri and [Dank Material Shell](https://github.com/duxlabs-dev/dux-shell):
 
 - **niri** as the session: the scrollable-tiling Wayland compositor, with Dank Material Shell (DMS; renamed to Dux Shell in v2.0) on top for the panel, launcher, notifications, lock screen, and settings
+- **First-boot account setup**: on a fresh ISO install the console prompts for timezone, username, full name, and password before greetd starts, so the login screen always has an account to show. The wizard never runs again once a user exists (rebases are no-ops)
 - **greetd + dms-greeter** login screen that mirrors the DMS lock screen and picks up your theme and wallpaper
 - **Kanagawa Dragon theme preset**: DMS ships with a custom Kanagawa Dragon color scheme, the Caracal Gruvbox wallpaper, dark GTK defaults, Papirus icons, and a Ghostty terminal that follows the shell theme
 - **Audio-production stack**: Ardour 9, Qtractor, Carla, Hydrogen, QjackCtl, the JACK/PipeWire audio server, LSP/Calf/Guitarix/DISTRHO plugins, realtime/memlock tuning, and the Wine/Yabridge bridge for Windows VST plugins

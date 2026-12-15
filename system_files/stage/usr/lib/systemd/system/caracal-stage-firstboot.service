@@ -16,7 +16,7 @@ ConditionKernelCommandLine=!rd.live.image
 Type=oneshot
 RemainAfterExit=yes
 ExecStartPre=-/usr/bin/plymouth quit
-ExecStart=/usr/libexec/caracal-stage-firstboot
+ExecStart=/usr/libexec/caracal-console-firstboot --flavor "Caracal Stage"
 # Give the wizard a real console so it can prompt for credentials.
 StandardInput=tty
 StandardOutput=tty

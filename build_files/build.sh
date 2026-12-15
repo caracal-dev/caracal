@@ -632,9 +632,10 @@ systemctl enable --now libvirtd
 if [[ "${DESKTOP}" == "gnome" ]]; then
   # Desktop GNOME keeps GDM (Bazzite's approach): GDM provides the lock
   # screen for GNOME sessions that SDDM cannot (SDDM on desktop GNOME leaves
-  # screen locking broken — Bazzite reverted it for the same reason), and
-  # caracal-autologin.service enables GDM autologin via /etc/gdm/custom.conf
-  # so the Caracal setup wizard still gets an automatic first-boot session.
+  # screen locking broken — Bazzite reverted it for the same reason) and it
+  # runs GNOME Initial Setup on first boot when no account exists. Do not
+  # create a bootstrap account for GDM to autologin: any existing account
+  # makes GDM skip the setup wizard.
   if systemctl cat sddm.service >/dev/null 2>&1; then
     systemctl disable sddm.service || true
   fi
