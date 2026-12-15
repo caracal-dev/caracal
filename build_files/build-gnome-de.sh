@@ -7,8 +7,8 @@
 # default apps that Caracal replaces (Bazaar, its own setup wizard), add the
 # few GNOME-native helpers, compile the vendored AppIndicator extension and
 # our gschema overrides, and keep GDM as the display manager (GDM provides
-# the lock screen for GNOME sessions; autologin is configured at boot by
-# caracal-autologin.service via /etc/gdm/custom.conf, Bazzite-style).
+# the lock screen for GNOME sessions and runs GNOME Initial Setup when no
+# account exists, which is the first-boot account wizard).
 
 set -ouex pipefail
 
@@ -18,22 +18,23 @@ gnome_gui_packages=(
   libayatana-appindicator-gtk3
   openssh-askpass
   gnome-tweak-tool
-  # No initial-setup here: the second stage on fresh ISO installs is the
-  # Caracal setup wizard, launched inside the desktop session that
-  # caracal-autologin.service autologs into (same flow as the KDE image,
-  # whose Kinoite base ships no initial-setup either).
+  # GNOME Initial Setup creates the primary account on first boot. GDM runs it
+  # as a dedicated session whenever it finds no user accounts, which is what
+  # the Caracal installer leaves behind (Anaconda deploys the image only). Do
+  # not replace it with a Caracal-side bootstrap account: any existing account
+  # makes GDM skip the wizard, leaving the install without a user-chosen
+  # password.
+  gnome-initial-setup
 )
 
 # Fedora GNOME defaults that Caracal does not need or replaces:
 # gnome-software      -> replaced by Bazaar (Flatpak)
-# gnome-initial-setup -> replaced by the Caracal setup wizard
 # gnome-tour          -> no interactive tour; Caracal setup covers first run
 # gnome-system-monitor -> replaced by mission-center-style tooling later; keep the image lean
 # gnome-shell-extension-* -> stock extensions that clutter a curated desktop
 gnome_packages_to_remove=(
   gnome-classic-session
   gnome-extensions-app
-  gnome-initial-setup
   gnome-software
   gnome-system-monitor
   gnome-tour
@@ -47,14 +48,21 @@ gnome_packages_to_remove=(
 dnf5 -y install "${gnome_gui_packages[@]}"
 dnf5 -y remove "${gnome_packages_to_remove[@]}" || true
 
+# GDM's first-boot account setup is the only account-creation path on this
+# image; fail the build rather than ship an install with no way to create a
+# login.
+rpm -q gnome-initial-setup >/dev/null || {
+  echo "ERROR: gnome-initial-setup is missing; GDM would have no first-boot account setup." >&2
+  exit 1
+}
+
 # Materialize the system groups the Kinoite base compose bakes into
 # /etc/group but the Silverblue base only defines in /usr/lib/group
 # (Fedora 44 usr-merged group DB). NSS merges /usr/lib/group, so getent
 # finds these groups and groupadd refuses them as existing — but
-# shadow-utils (useradd/groupadd) read /etc/group directly, so without
-# these lines useradd --groups fails on first boot, the bootstrap user is
-# never created, and GDM falls back to a greeter with no accounts — the
-# Caracal setup wizard never runs.
+# shadow-utils (useradd/groupadd) reads /etc/group directly, so without these
+# lines useradd/usermod with --groups fails, and `ujust first-run` cannot add
+# the user to the audio/realtime groups.
 for entry in 'audio:x:63:' 'video:x:39:' 'input:x:104:' 'render:x:105:'; do
   grp="${entry%%:*}"
   grep -q "^${grp}:" /etc/group || echo "$entry" >> /etc/group

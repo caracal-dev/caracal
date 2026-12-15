@@ -231,8 +231,9 @@ dnf5 -y remove alacritty
 # ── Shared audio-production payload ─────────────────────────────────────────
 # The shared overlay carries the Caracal audio stack. Niri is a minimal image,
 # so only the audio-production pieces are overlaid -- KDE/GNOME user setup,
-# Bazaar, Homebrew, Waydroid and virtualization stay out.
-audio_shared_files=(
+# Bazaar, Homebrew, Waydroid and virtualization stay out. The console first-boot
+# wizard is included because greetd has no graphical account setup.
+shared_files=(
   usr/share/pipewire/pipewire.conf.d/99-caracal-pro-audio.conf
   usr/share/wireplumber/wireplumber.conf.d/80-alsa-baseline.conf
   usr/share/wireplumber/wireplumber.conf.d/99-flatpak-volume-normalization.conf
@@ -243,6 +244,7 @@ audio_shared_files=(
   usr/libexec/caracal-setup-audio-profiles
   usr/libexec/caracal-wine-execmod
   usr/libexec/caracal-cpu-performance
+  usr/libexec/caracal-console-firstboot
   usr/lib/systemd/system/caracal-wine-execmod.service
   usr/lib/systemd/system/caracal-cpu-performance.service
   usr/share/caracal/version-pins
@@ -251,7 +253,7 @@ audio_shared_files=(
   usr/share/ublue-os/just/83-caracal-audio.just
   usr/share/ublue-os/just/85-caracal-plugins.just
 )
-for shared_file in "${audio_shared_files[@]}"; do
+for shared_file in "${shared_files[@]}"; do
   mode=0644
   case "${shared_file}" in
   usr/libexec/*) mode=0755 ;;
@@ -632,6 +634,9 @@ flatpak remote-modify --system --enable flathub
 
 # ── Services ─────────────────────────────────────────────────────────────────
 system_services=(
+  # Creates the primary account on a fresh ISO install before greetd starts, so
+  # dms-greeter has a user to show. No-op once an account exists.
+  caracal-niri-firstboot.service
   greetd.service
   flatpak-theme.service
   thermald.service

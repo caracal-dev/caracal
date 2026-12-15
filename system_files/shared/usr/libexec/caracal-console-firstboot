@@ -1,17 +1,43 @@
 #!/usr/bin/bash
-# Caracal Stage first-boot account creation.
+# Caracal first-boot account creation for images that have no graphical
+# account wizard of their own (Caracal Stage, Caracal Niri).
 #
 # Universal Blue's Anaconda WebUI only partitions the target disk and deploys
-# the image; it does not create a login account. On a rebase the uid-1000 user
-# already exists, but a fresh ISO install boots with no human user. greetd then
-# falls back to the agreety text greeter, which cannot create accounts, leaving
-# the user stuck at a login prompt for an account that does not exist.
+# the image; it does not create a login account. These images boot straight
+# into a display manager (greetd), which would show a login screen with no
+# account to log into. This runs once, before the display manager, and
+# interactively creates the primary account when none is present. It is a
+# no-op whenever a uid>=1000 account already exists, so it is safe on rebases
+# and every subsequent boot.
 #
-# This runs once, before greetd, and interactively creates the primary account
-# when none is present. caracal-stage-autologin then wires greetd to autologin
-# that user. It is a no-op whenever a uid>=1000 account already exists, so it is
-# safe on rebases and every subsequent boot.
+# Usage: caracal-console-firstboot [--flavor LABEL] [--timezone]
+#   --flavor LABEL   name shown in the banner/log lines (default "Caracal")
+#   --timezone       ask for the system timezone as part of the wizard
 set -uo pipefail
+
+FLAVOR="Caracal"
+PROMPT_TIMEZONE=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+  --flavor)
+    if [[ $# -lt 2 ]]; then
+      echo "caracal-console-firstboot: --flavor needs a value." >&2
+      exit 2
+    fi
+    FLAVOR="$2"
+    shift 2
+    ;;
+  --timezone)
+    PROMPT_TIMEZONE=1
+    shift
+    ;;
+  *)
+    echo "caracal-console-firstboot: unknown argument '$1'." >&2
+    exit 2
+    ;;
+  esac
+done
 
 # audio + realtime gate the rtprio/memlock limits in
 # /etc/security/limits.d/audio.conf. pipewire is intentionally NOT listed:
@@ -22,8 +48,8 @@ LOGIN_SHELL="/bin/bash"
 
 # useradd --groups fails if any target group is missing. The audio appliance
 # groups are created here so the account lands in them on creation and the
-# autologin session has realtime audio access without a second login. This also
-# lets `ujust first-run` skip its privileged group step (see 90-caracal-stage.just).
+# first session has realtime audio access without a second login. This also
+# lets `ujust first-run` skip its privileged group step on these images.
 ensure_groups() {
   local grp
   IFS=',' read -ra _groups <<<"$PRIMARY_GROUPS"
@@ -39,7 +65,7 @@ has_human_user() {
 }
 
 if has_human_user; then
-  echo "caracal-stage-firstboot: human account already present; nothing to do."
+  echo "caracal-console-firstboot: human account already present; nothing to do."
   exit 0
 fi
 
@@ -95,22 +121,52 @@ prompt_password() {
   done
 }
 
+prompt_timezone() {
+  local current tz zones
+  current="$(timedatectl show -p Timezone --value 2>/dev/null || true)"
+  zones="$(timedatectl list-timezones 2>/dev/null || true)"
+  while true; do
+    printf 'Timezone (IANA name, e.g. Australia/Sydney) [%s]: ' "${current:-UTC}" >/dev/tty
+    if ! read -r tz </dev/tty; then
+      return 0
+    fi
+    if [[ -z "$tz" ]]; then
+      return 0
+    fi
+    # An empty list means timedatectl could not enumerate zones; let
+    # set-timezone itself reject a bad name in that case.
+    if [[ -z "$zones" ]] || grep -Fxq -- "$tz" <<<"$zones"; then
+      if timedatectl set-timezone "$tz"; then
+        printf 'Timezone set to %s.\n' "$tz" >/dev/tty
+      else
+        printf 'Could not set the timezone; keeping the current one.\n' >/dev/tty
+      fi
+      return 0
+    fi
+    printf 'Unknown timezone "%s". Try a name from `timedatectl list-timezones`.\n' "$tz" >/dev/tty
+  done
+}
+
 # Make sure plymouth is gone so the prompt is visible on the console.
 plymouth quit 2>/dev/null || true
 
-cat >/dev/tty <<'BANNER'
+cat >/dev/tty <<BANNER
 
 ==================================================================
- Caracal Stage — create your user account
+ ${FLAVOR} — create your user account
 ==================================================================
  No login account was set up during installation.
  Create one now to finish setup. It will be granted administrator
- (sudo) and audio access, and you will be logged in automatically.
+ (sudo) and audio access.
 ==================================================================
 BANNER
 
+if [[ "$PROMPT_TIMEZONE" == 1 ]]; then
+  prompt_timezone
+fi
+
 username="$(prompt_username)" || {
-  echo "caracal-stage-firstboot: no console input available; deferring to greeter." >&2
+  echo "caracal-console-firstboot: no console input available; deferring to greeter." >&2
   exit 0
 }
 
@@ -120,7 +176,7 @@ if ! read -r fullname </dev/tty; then
 fi
 
 password="$(prompt_password)" || {
-  echo "caracal-stage-firstboot: password entry aborted; deferring to greeter." >&2
+  echo "caracal-console-firstboot: password entry aborted; deferring to greeter." >&2
   exit 0
 }
 
@@ -132,16 +188,16 @@ if [[ -n "${fullname}" ]]; then
 fi
 
 if ! useradd "${useradd_args[@]}" "$username"; then
-  echo "caracal-stage-firstboot: useradd failed for '$username'." >&2
+  echo "caracal-console-firstboot: useradd failed for '$username'." >&2
   exit 1
 fi
 
 if ! printf '%s:%s' "$username" "$password" | chpasswd; then
-  echo "caracal-stage-firstboot: failed to set password for '$username'." >&2
+  echo "caracal-console-firstboot: failed to set password for '$username'." >&2
   # Remove the half-provisioned account so the next boot retries cleanly.
   userdel --remove "$username" 2>/dev/null || true
   exit 1
 fi
 
-printf '\nAccount "%s" created. Starting Caracal Stage...\n\n' "$username" >/dev/tty
-echo "caracal-stage-firstboot: created primary account '$username'."
+printf '\nAccount "%s" created. Continuing boot...\n\n' "$username" >/dev/tty
+echo "caracal-console-firstboot: created primary account '$username'."
