@@ -611,11 +611,13 @@ sed -i 's|^Exec=.*|Exec=bash -c "niri-session > /dev/null 2>\&1"|' \
 # /var/cache/* as var_t and /var/lib/* as var_lib_t, and xdm_t may create in
 # neither. The greeter then dies instantly on its first cache write (EACCES),
 # greetd exhausts its restart limit, and the boot stalls on the plymouth
-# splash. Map both trees onto xdm_var_lib_t -- the type xdm_t is allowed to
+# splash.
+# Map both trees onto xdm_var_lib_t -- the type xdm_t is allowed to
 # manage (it is what GDM's /var/lib/gdm uses) -- and relabel at boot, before
-# greetd starts. file_contexts.local makes matchpathcon return the right type
-# for freshly created paths (first boot); the tmpfiles Z rule relabels paths
-# that already exist on disk (upgrades of existing installs).
+# greetd starts. file_contexts.local keeps matchpathcon correct for
+# restorecon passes and fresh relabels; the explicit security.selinux xattr
+# in the tmpfiles rule below is what actually fixes the label on a bootc
+# switch, where the local fcontext entries are lost in the /etc merge.
 mkdir -p /etc/selinux/targeted/contexts/files
 local_fc=/etc/selinux/targeted/contexts/files/file_contexts.local
 touch "${local_fc}"
@@ -624,16 +626,17 @@ grep -q '/var/lib/greeter' "${local_fc}" || cat >>"${local_fc}" <<'EOF'
 /var/cache/dms-greeter(/.*)?  system_u:object_r:xdm_var_lib_t:s0
 EOF
 cat >/etc/tmpfiles.d/caracal-niri-greeter.conf <<'EOF'
-# Relabel the DMS greeter state for xdm_t (see build-niri.sh SELinux note).
-# Z alone is not enough on a bootc SWITCH: the target system's own
-# /etc/selinux/.../file_contexts.local wins the ostree /etc merge, so the
-# entries appended in the image are discarded, matchpathcon computes
-# var_t/var_lib_t and the relabel is a no-op. The explicit security.selinux
-# xattr (T = recursive, setting it is the same relabel the kernel enforces
-# for restorecon) fixes the label regardless of the fcontext database;
-# children created afterwards inherit the parent's type.
-Z /var/lib/greeter 0755 greeter greeter -
-Z /var/cache/dms-greeter 0750 greeter greeter -
+# Label the DMS greeter state for xdm_t (see build-niri.sh SELinux note).
+# The dms-greeter package's own 'd' lines create the dirs (our file adds
+# only the labels, so its modes/owners stay authoritative). The explicit
+# security.selinux xattr (T = recursive) is needed because on a bootc
+# SWITCH the target system's /etc/selinux/.../file_contexts.local wins the
+# ostree /etc merge, discarding the entries appended in the image; the
+# policy catch-all /var/.* -> var_t then applies. Do NOT add z/Z here: for
+# the same path systemd-tmpfiles sorts entries by type ('Z' after 'T'),
+# so Z's restorecon would match the catch-all and relabel back to var_t,
+# silently undoing this line (seen on-device: T set xdm_var_lib_t, then Z
+# reverted it and dms-greeter died on EACCES).
 T /var/lib/greeter - - - - security.selinux=system_u:object_r:xdm_var_lib_t:s0
 T /var/cache/dms-greeter - - - - security.selinux=system_u:object_r:xdm_var_lib_t:s0
 EOF
