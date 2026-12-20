@@ -238,9 +238,46 @@ packages=(
 
   # Applications
   flatpak
+
+  # Shell and CLI/dev tools (mirror the base image's base_system_packages and
+  # the CLI tools its base ships: zsh, neovim, git, vim, ripgrep, tree...)
+  zsh
+  neovim
+  git-core
+  vim-enhanced
+  ripgrep
+  tree
+  distrobox
+  libxcrypt-compat
+  python3-tkinter
+  python3-icoextract
 )
 
 dnf5 -y install "${packages[@]}"
+
+# ── Homebrew ────────────────────────────────────────────────────────────────
+# The shared base images get the ublue-os/brew overlay through build.sh's full
+# rsync of /system_files/shared (merged from the brew stage in the
+# Containerfile). Niri overlays selected files only, so bring the brew files in
+# explicitly; brew-setup.service extracts /usr/share/homebrew.tar.zst to
+# /home/linuxbrew/.linuxbrew on first boot.
+brew_files=(
+  etc/profile.d/brew.sh
+  etc/profile.d/brew-bash-completion.sh
+  etc/security/limits.d/30-brew-limits.conf
+  usr/lib/systemd/system-preset/01-homebrew.preset
+  usr/lib/systemd/system/brew-setup.service
+  usr/lib/systemd/system/brew-update.service
+  usr/lib/systemd/system/brew-update.timer
+  usr/lib/systemd/system/brew-upgrade.service
+  usr/lib/systemd/system/brew-upgrade.timer
+  usr/share/fish/vendor_conf.d/ublue-brew.fish
+  usr/share/homebrew.tar.zst
+)
+for brew_file in "${brew_files[@]}"; do
+  install -Dm0644 "/ctx/system_files/shared/${brew_file}" "/${brew_file}"
+done
+sed -Ei "s/secure_path = (.*)/secure_path = \1:\/home\/linuxbrew\/.linuxbrew\/bin/" /etc/sudoers
 
 # dms pulls alacritty in as a weak dependency; this image ships Ghostty only
 # (xdg-terminal-exec resolves com.mitchellh.ghostty.desktop).
@@ -248,9 +285,9 @@ dnf5 -y remove alacritty
 
 # ── Shared audio-production payload ─────────────────────────────────────────
 # The shared overlay carries the Caracal audio stack. Niri is a minimal image,
-# so only the audio-production pieces are overlaid -- KDE/GNOME user setup,
-# Bazaar, Homebrew, Waydroid and virtualization stay out. The console first-boot
-# wizard is included because greetd has no graphical account setup.
+# so only the audio-production and shell/dev pieces are overlaid -- KDE/GNOME
+# user setup, Bazaar, Waydroid and virtualization stay out. The console
+# first-boot wizard is included because greetd has no graphical account setup.
 shared_files=(
   usr/share/pipewire/pipewire.conf.d/99-caracal-pro-audio.conf
   usr/share/wireplumber/wireplumber.conf.d/80-alsa-baseline.conf
@@ -266,7 +303,10 @@ shared_files=(
   usr/lib/systemd/system/caracal-wine-execmod.service
   usr/lib/systemd/system/caracal-cpu-performance.service
   usr/share/caracal/version-pins
+  usr/share/caracal-cli/bling.sh
+  usr/share/ublue-os/homebrew/caracal-cli.Brewfile
   usr/share/ublue-os/just/10-caracal-helper.just
+  usr/share/ublue-os/just/20-caracal-cli.just
   usr/share/ublue-os/just/80-caracal-daw.just
   usr/share/ublue-os/just/83-caracal-audio.just
   usr/share/ublue-os/just/85-caracal-plugins.just
@@ -677,6 +717,9 @@ system_services=(
   cpupower.service
   caracal-cpu-performance.service
   caracal-wine-execmod.service
+  # Extracts /usr/share/homebrew.tar.zst to /home/linuxbrew/.linuxbrew on first
+  # boot (same brew setup as the base/gnome images).
+  brew-setup.service
 )
 
 user_services=(
