@@ -628,6 +628,13 @@ systemctl enable caracal-cpu-performance.service
 systemctl enable caracal-wine-execmod.service
 systemctl enable podman.socket
 systemctl enable brew-setup.service
+# On composefs bootc deployments `/` is a read-only overlay, so the root
+# options in /etc/fstab can never be applied and systemd-remount-fs always
+# fails ("overlay: No changes allowed in reconfigure"), leaving the system
+# degraded. Fedora's documented workaround
+# (gitlab.com/fedora/ostree/sig/-/issues/72) is to mask the unit and rely on
+# kernel command-line root options only.
+systemctl mask systemd-remount-fs.service
 systemctl enable --now libvirtd
 if [[ "${DESKTOP}" == "gnome" ]]; then
   # Desktop GNOME keeps GDM (Bazzite's approach): GDM provides the lock
