@@ -2,5 +2,7 @@
 vt = 1
 
 [default_session]
-command = "/bin/sh -c 'RUST_LOG=error dms-greeter --command niri -C /etc/greetd/niri.kdl > /dev/null 2>&1'"
+# Do not redirect to /dev/null: greeter startup errors must reach the journal
+# (a silent exit here shows up only as a black VT with a blinking cursor).
+command = "/bin/sh -c 'RUST_LOG=error exec dms-greeter --command niri -C /etc/greetd/niri.kdl'"
 user = "greeter"

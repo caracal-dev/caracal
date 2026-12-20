@@ -69,10 +69,13 @@ set_copr_priority() {
 }
 
 coprs=(
-  # Niri + DMS session
+  # Niri + DMS session (current Dux channels: dux-repo carries dms-greeter's
+  # successor dux-greeter and the dux-qt-runtime library it requires; the old
+  # avengemedia/danklinux dms-greeter is built without an embedded runtime
+  # and cannot load the stale dux-qt-base on Qt 6.12)
   yalter/niri
-  avengemedia/dms
-  avengemedia/danklinux
+  duxlabs/dms
+  duxlabs/dux-repo
   # Audio-production stack (same COPRs as build.sh / build-stage.sh)
   ycollet/audinux
   teervo/DISTRHO
@@ -99,10 +102,11 @@ else
   echo "WARNING: failed to enable patrickl/wine-tkg-dev; wine packages come from patrickl/wine-staging-dev." >&2
 fi
 
-# niri from yalter's COPR wins over anything Fedora ships; the DMS
-# quickshell stack (quickshell, matugen, dsearch, greeter deps) comes next.
+# niri from yalter's COPR wins over anything Fedora ships; the DMS/dux stack
+# (dux-qt-runtime, dux-search, matugen, greeter deps) comes next.
 set_copr_priority yalter niri 1
-set_copr_priority avengemedia danklinux 2
+set_copr_priority duxlabs dms 2
+set_copr_priority duxlabs dux-repo 2
 
 # The COPR download endpoint intermittently resets TLS on some networks; dnf's
 # retry loop can exhaust on the 1 kB repo key fetch while big package downloads
@@ -156,16 +160,23 @@ packages=(
   # Compositor + shell (niri pulls xwayland-satellite + xorg-x11-server-Xwayland)
   niri
   dms
-  dms-greeter
+  dux-greeter
   greetd
+  # dux-greeter (binary still /usr/bin/dms-greeter) and DMS refuse to start
+  # without the Dux Qt runtime; dux-qt-runtime provides libdux-qt-runtime.so.0.
+  # dux-search provides the dsearch service; matugen and Material Symbols are
+  # used by DMS theming (previously pulled in by the old dms package).
+  dux-qt-runtime
+  dux-search
+  matugen
+  material-symbols-fonts
 
   # Default applications
   ghostty
   nautilus
   glycin-thumbnailer
 
-  # Themes and fonts (DMS needs Inter + Fira Code + Material Symbols;
-  # Material Symbols comes from the danklinux COPR as a dms dependency)
+  # Themes and fonts (DMS needs Inter + Fira Code + Material Symbols)
   adw-gtk3-theme
   papirus-icon-theme
   fira-code-fonts
