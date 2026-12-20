@@ -305,8 +305,10 @@ shared_files=(
   usr/share/caracal/version-pins
   usr/share/caracal-cli/bling.sh
   usr/share/ublue-os/homebrew/caracal-cli.Brewfile
+  usr/share/ublue-os/ghostty/config
   usr/share/ublue-os/just/10-caracal-helper.just
   usr/share/ublue-os/just/20-caracal-cli.just
+  usr/share/ublue-os/just/60-caracal-firstrun.just
   usr/share/ublue-os/just/80-caracal-daw.just
   usr/share/ublue-os/just/83-caracal-audio.just
   usr/share/ublue-os/just/85-caracal-plugins.just
@@ -743,6 +745,13 @@ systemctl set-default graphical.target
 # update plumbing exists on this base, but NetworkManager-wait-online is
 # present via NetworkManager and only delays boot).
 systemctl mask NetworkManager-wait-online.service
+# On composefs bootc deployments `/` is a read-only overlay, so the root
+# options in /etc/fstab can never be applied and systemd-remount-fs always
+# fails ("overlay: No changes allowed in reconfigure"), leaving the system
+# degraded and printing a Failed Units banner in every login shell. Fedora's
+# documented workaround (gitlab.com/fedora/ostree/sig/-/issues/72) is to mask
+# the unit and rely on kernel command-line root options only.
+systemctl mask systemd-remount-fs.service
 
 preset_file="/usr/lib/systemd/system-preset/01-caracal-niri.preset"
 touch "$preset_file"
