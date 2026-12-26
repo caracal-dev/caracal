@@ -115,19 +115,28 @@ first-run:
 
     echo "Audio plugins have been moved to user folders"
 
+    # Idempotent: each step is checked separately so an interrupted or
+    # partially-completed earlier run (e.g. ~/.oh-my-zsh present but ~/.zshrc
+    # never configured) is repaired by re-running `ujust first-run`.
     echo "Setting up shell"
-    if [[ -d "${ZSH:-$HOME/.oh-my-zsh}" ]]; then
-        echo "Oh My Zsh already installed; skipping shell setup."
-    else
-        function brew-bundle(){
-            echo 'Installing bling tools from Homebrew...'
-            brew bundle --file /usr/share/ublue-os/homebrew/caracal-cli.Brewfile --verbose
-        }
+    if [[ ! -d "${ZSH:-$HOME/.oh-my-zsh}" ]]; then
         sh -c "KEEP_ZSHRC=yes $(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended
+    fi
+    if [[ ! -d "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/zsh-autosuggestions" ]]; then
         git clone https://github.com/zsh-users/zsh-autosuggestions.git "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/zsh-autosuggestions"
+    fi
+    if [[ ! -d "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/zsh-syntax-highlighting" ]]; then
         git clone https://github.com/zsh-users/zsh-syntax-highlighting.git "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/zsh-syntax-highlighting"
+    fi
+    if [[ ! -d "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/fast-syntax-highlighting" ]]; then
         git clone https://github.com/zdharma-continuum/fast-syntax-highlighting.git "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/fast-syntax-highlighting"
-        brew-bundle
+    fi
+    echo 'Installing bling tools from Homebrew...'
+    brew bundle --file /usr/share/ublue-os/homebrew/caracal-cli.Brewfile --verbose
+    if ! grep -q 'oh-my-zsh\.sh' ~/.zshrc 2>/dev/null; then
+        if [[ -s ~/.zshrc ]] && [[ "$(tail -c1 ~/.zshrc)" != "" ]]; then
+            echo >> ~/.zshrc
+        fi
         {
             echo 'export ZSH="$HOME/.oh-my-zsh"'
             echo 'ZSH_THEME="candy"'
@@ -137,23 +146,25 @@ first-run:
             echo 'fast-syntax-highlighting'
             echo ')'
             echo 'source $ZSH/oh-my-zsh.sh'
-            echo eval "$(atuin init zsh)"  
-            echo eval "$(zoxide init zsh)"
-            echo alias grep='ug'
-            echo alias cd="z"
-            echo alias egrep='ug -E'
-            echo alias fgrep='ug -F'
-            echo alias xzgrep='ug -z'
-            echo alias xzegrep='ug -zE'
-            echo alias xzfgrep='ug -zF'
-            echo alias ll='eza -l --icons=auto --group-directories-first'
-            echo alias l.='eza -d .*'
-            echo alias ls='eza --icons=auto'
-            echo alias l1='eza -1'
+            # Quote so the aliases keep their flags and the init lines stay
+            # dynamic (literal `eval "$(atuin init zsh)"` in ~/.zshrc).
+            echo 'eval "$(atuin init zsh)"'
+            echo 'eval "$(zoxide init zsh)"'
+            echo "alias grep='ug'"
+            echo "alias cd='z'"
+            echo "alias egrep='ug -E'"
+            echo "alias fgrep='ug -F'"
+            echo "alias xzgrep='ug -z'"
+            echo "alias xzegrep='ug -zE'"
+            echo "alias xzfgrep='ug -zF'"
+            echo "alias ll='eza -l --icons=auto --group-directories-first'"
+            echo "alias l.='eza -d .*'"
+            echo "alias ls='eza --icons=auto'"
+            echo "alias l1='eza -1'"
         } >> ~/.zshrc
-
-        echo "Switch to ZSH if using a terminal emulator"
-
+    fi
+    echo "Switch to ZSH if using a terminal emulator"
+    if ! grep -q 'exec zsh' ~/.bashrc 2>/dev/null; then
         {
           echo 'if [[ $- == *i* ]]; then'
           echo '  exec zsh'
